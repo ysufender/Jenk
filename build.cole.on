@@ -6,16 +6,16 @@
     .cflags = [ "--supress-warnings", "-I", "src" ],
     .dependencies = [
         {
-            .name = "Cole"
+            .name = "Cole",
             .action = [],
             .dirs = ["../Cole/stdlib"],
-            .artifacts = [],
+            .artifacts = []
         },
         {
-            .name = "raylib"
+            .name = "raylib",
             .action = [],
             .dirs = [],
-            .artifacts = ["raylib"],
+            .artifacts = ["raylib"]
         }
     ]
 }

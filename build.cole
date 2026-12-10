@@ -21,14 +21,15 @@ let settings = Build::Settings(
 );
 
 let main = fn (args: [][]u8) -> i32 {
-    switch File::Input::open(std::c::Allocator, "build.cole.on", false) {
+    let res = File::Input::open(std::c::Allocator, "build.cole.on", false);
+    switch res {
         @Err -> Console::error("Failed to find 'build.cole.on' file on project root.");
-
-        @Ok -> |con| {
-            let in = con.stream();
-            let settings = std::meta::parse::parse(Build::Settings)(std::c::Allocator, in);
-        }
+        @Ok -> { }
     }
 
+    let in = res.Ok.stream();
+    let settings = std::meta::parse::parse(Build::Settings)(std::c::Allocator, in).Some;
+
+    _ = in.close();
     return 0;
 };
