@@ -1,0 +1,34 @@
+import std::io::console as Console;
+import std::io::file as File;
+import std::meta::parse;
+import std::debug;
+import std::c;
+
+import extra::build as Build;
+
+let settings = Build::Settings(
+    "jenk",
+    "v0.0.0",
+    "A simple voxel game engine.",
+
+    "cole",
+    ("--supress-warnings", "-I", "src"),
+
+    (
+        ("Cole", (), ("../Cole/stdlib"), ()),
+        ("raylib", (), (), ("raylib")),
+    )
+);
+
+let main = fn (args: [][]u8) -> i32 {
+    switch File::Input::open(std::c::Allocator, "build.cole.on", false) {
+        @Err -> Console::error("Failed to find 'build.cole.on' file on project root.");
+
+        @Ok -> |con| {
+            let in = con.stream();
+            let settings = std::meta::parse::parse(Build::Settings)(std::c::Allocator, in);
+        }
+    }
+
+    return 0;
+};
