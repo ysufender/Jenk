@@ -1,49 +1,136 @@
-import std::io::console as Console;
-import std::memory::allocator;
-import std::io::file as File;
-import std::meta::parse;
+import std::io::memorystream;
+import std::meta::parse as parse;
+import std::string;
 import std::debug;
+import std::fmt;
+import std::io;
 import std::c;
 
 import extra::build as Build;
+import extra::cli as CLI;
 
-let Allocator = std::memory::allocator::Allocator;
+let MemoryStream = std::io::memorystream::MemoryStream;
+
+let Settings = Build::Settings([][]u8);
+let GameSettings = Build::Settings(u8);
+let EngineSettings = Build::Settings(u8);
+
+let gpa = std::c::Allocator;
+let streq = std::string::equals;
+let print = std::debug::print("%", ([]u8));
 
 let main = fn (args: [][]u8) -> i32 {
-    let res = File::Input::open(std::c::Allocator, "build.cole.on", false);
-    switch res {
-        @Err -> Console::error("Failed to find 'build.cole.on' file on project root.");
-        @Ok -> { }
-    }
-
-    let in = res.Ok.stream();
-    let settings = std::meta::parse::parse(Build::Settings)(std::c::Allocator, in).Some;
-
-    let gpa = std::c::Allocator;
-
-    let project = Build::Project
-        ::init(gpa, settings.name)
-        .step(Build::Step
-            ::init(gpa, "all", Build::Step::DefaultOptions)
-            .command(settings.cc, cflags(gpa, settings.cflags, ("main.cole"))));
-
-    switch project.build(if (args.len > 0) args[0] else "all") {
-        @Some -> |msg| {
-            std::debug::print("Error: %", ([]u8))((msg));
-            _ = in.close();
+    let rset = Settings::fromConfigFile(gpa);
+    switch rset {
+        @Some -> { }
+        else -> {
+            print(("Failed to read build config file 'build.cole.on'."));
             return 1;
         }
-        else -> { }
+    }
+    let settings = rset.Some;
+
+    let project: mut any = Build::Project::init(gpa, settings.name);
+
+    if fetchDependencies(settings.&, project.&) {
+        print(("Error while fetching dependencies."));
+        return 1;
     }
 
-    _ = in.close();
+    let run   : mut bool = false;
+    let target: mut []u8 = "engine";
+
+    let i: mut u32 = 0;
+    while i < args.len {
+        let arg = args[i];
+        i = i + 1;
+
+        if streq(arg, "help") {
+            print(("
+Usage:
+    help          : Print this message.
+    run <target>  : Build and run target (if possible).
+    build <target>: Build target.
+    clean         : Clean build directories and caches.
+            "));
+        }
+        else if streq(arg, "run") {
+            if i == args.len {
+                print(("Error: Expected target name after 'run'."));
+                return 1;
+            }
+
+            run = true;
+            target = args[i];
+            break;
+        }
+        else if streq(arg, "build") {
+            if i == args.len {
+                print(("Error: Expected target name after 'build'."));
+                return 1;
+            }
+
+            run = false;
+            target = args[i];
+            break;
+        }
+        else {
+            std::debug::print("Error: Unknown command line argument '%'.", ([]u8))((arg));
+            return 1;
+        }
+    }
+
+    for settings.extra, |supportedTarget| {
+        if streq(supportedTarget, target) {
+            target = buildTarget(target, project.&);
+            if run {
+                target = runTarget(target, project.&);
+            }
+        }
+    }
+
+    std::debug::print("Building for step '%'", ([]u8))((target));
+    switch project.build(target) {
+        @Some -> |err| {
+            std::debug::print("Error: %", ([]u8))((err));
+            return 1;
+        }
+        else -> print(("Success!"));
+    }
+
     return 0;
 };
 
-let cflags = fn (gpa: Allocator, slice: [][]u8, elems: [][]u8) -> [][]u8 {
-    let mem = gpa.alloc([]u8)(slice.len + elems.len).Ok;
-    for 0..slice.len + elems.len, |idx| {
-        mem[idx] = (if (idx >= slice.len) elems else slice)[if (idx >= slice.len) idx - slice.len else idx];
+// returns true if an error occurs
+let fetchDependencies = fn (settings: *Settings, project: *mut Build::Project) -> bool {
+    let prepare: mut any = Build::Step::init(gpa, "prepare", Build::Step::DefaultOptions);
+
+    for settings.dependencies, |dependency| {
+        for dependency.action, |act| {
+            prepare = prepare.command(act.file, act.argv);
+        }
     }
-    return mem;
+
+    project.* = project.step(prepare);
+
+    return false;
+};
+
+let objectFromTarget = fn (target: []u8) -> []u8 {
+    let suffix  = "cole.con";
+    let backing = gpa.alloc(u8)(target.len + suffix.len).Ok;
+    let stream  = MemoryStream::init(backing);
+    let out     = stream.&.ostream();
+    std::fmt::write("%.%", ([]u8, []u8))((target, suffix), out);
+    return stream.&.slice();
+};
+
+let runTarget = fn (target: []u8, project: *mut Build::Project) -> []u8 {
+    let fileName = objectFromTarget(target);
+    return "prepare";
+};
+
+let buildTarget = fn (target: []u8, project: *mut Build::Project) -> []u8 {
+    let fileName = objectFromTarget(target);
+    return "prepare";
 };

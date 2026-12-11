@@ -1,0 +1,39 @@
+{
+    .name = "jenk",
+    .version = "v0.0.0",
+    .description = "A small voxel game engine.",
+
+    .cc = "",
+    .cflags = [],
+
+    .as = "",
+    .asflags = [],
+
+    .ld = "",
+    .ldflags = [],
+
+    .dependencies = [
+        {
+            .name = "microui",
+            .action = [
+                { .file = "git",   .argv = ["clone", "--depth=1", "https://github.com/rxi/microui.git", "thirdparty/microui"] },
+                { .file = "mkdir", .argv = ["-p", "thirdparty/microui/"] },
+                { .file = "gcc",   .argv = ["-c", "thirdparty/microui/src/microui.c", "-o", "thirdparty/microui/microui.o"] },
+                { .file = "ar",     .argv = ["rcs", "thirdparty/microui/libmicroui.a", "-o", "thirdparty/microui/microui.o"] }
+            ],
+            .dirs = ["thirdparty/microui/"],
+            .artifacts = ["microui"]
+        },
+        {
+            .name = "raylib",
+            .action = [],
+            .dirs = [],
+            .artifacts = ["raylib"]
+        }
+    ],
+
+    .extra = [
+        "engine",
+        "game"
+    ]
+}
