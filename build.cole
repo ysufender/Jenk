@@ -1,4 +1,5 @@
 import std::io::console as Console;
+import std::memory::allocator;
 import std::io::file as File;
 import std::meta::parse;
 import std::debug;
@@ -6,19 +7,7 @@ import std::c;
 
 import extra::build as Build;
 
-let settings = Build::Settings(
-    "jenk",
-    "v0.0.0",
-    "A simple voxel game engine.",
-
-    "cole",
-    ("--supress-warnings", "-I", "src"),
-
-    (
-        ("Cole", (), ("../Cole/stdlib"), ()),
-        ("raylib", (), (), ("raylib")),
-    )
-);
+let Allocator = std::memory::allocator::Allocator;
 
 let main = fn (args: [][]u8) -> i32 {
     let res = File::Input::open(std::c::Allocator, "build.cole.on", false);
@@ -30,6 +19,31 @@ let main = fn (args: [][]u8) -> i32 {
     let in = res.Ok.stream();
     let settings = std::meta::parse::parse(Build::Settings)(std::c::Allocator, in).Some;
 
+    let gpa = std::c::Allocator;
+
+    let project = Build::Project
+        ::init(gpa, settings.name)
+        .step(Build::Step
+            ::init(gpa, "all", Build::Step::DefaultOptions)
+            .command(settings.cc, cflags(gpa, settings.cflags, ("main.cole"))));
+
+    switch project.build(if (args.len > 0) args[0] else "all") {
+        @Some -> |msg| {
+            std::debug::print("Error: %", ([]u8))((msg));
+            _ = in.close();
+            return 1;
+        }
+        else -> { }
+    }
+
     _ = in.close();
     return 0;
+};
+
+let cflags = fn (gpa: Allocator, slice: [][]u8, elems: [][]u8) -> [][]u8 {
+    let mem = gpa.alloc([]u8)(slice.len + elems.len).Ok;
+    for 0..slice.len + elems.len, |idx| {
+        mem[idx] = (if (idx >= slice.len) elems else slice)[if (idx >= slice.len) idx - slice.len else idx];
+    }
+    return mem;
 };
