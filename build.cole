@@ -8,7 +8,6 @@ import std::io;
 import std::c;
 
 import extra::build as Build;
-import extra::cli as CLI;
 
 let MemoryStream = std::io::memorystream::MemoryStream;
 
@@ -94,7 +93,7 @@ Usage:
         if streq(supportedTarget, target) {
             target = buildTarget(target, project.&);
             if run {
-                target = runTarget(target, project.&);
+                // target = runTarget(target, project.&);
             }
         }
     }
@@ -116,13 +115,9 @@ let fetchDependencies = fn (settings: *Settings, project: *mut Build::Project) -
     let prepare: mut any = Build::Step::init(gpa, "prepare", Build::Step::DefaultOptions);
 
     for settings.dependencies, |dependency| {
-        if File::exists(gpa, concat("thirdparty/", dependency.name)) {
-            continue;
-        }
-
-        for dependency.action, |act| {
-            prepare = prepare.command(act.file, act.argv);
-        }
+        let depstep = Build::Step::fromDependency(gpa, dependency);
+        project.* = project.step(depstep);
+        prepare = prepare.dependOnStep(dependency.name);
     }
 
     project.* = project.step(prepare);
@@ -138,12 +133,18 @@ let concat = fn (a: []u8, b: []u8) -> []u8 {
     return stream.&.slice();
 };
 
-let runTarget = fn (target: []u8, project: *mut Build::Project) -> []u8 {
-    let fileName = concat(target, ".con");
-    return "prepare";
-};
-
 let buildTarget = fn (target: []u8, project: *mut Build::Project) -> []u8 {
     let fileName = concat(target, ".con");
-    return "prepare";
+    
+    project.* = project
+        .step(Build::Step
+            ::init(gpa, "build", Build::Step::DefaultOptions)
+            .dependOnStep("prepare"));
+
+    return "build";
+};
+
+let runTarget = fn (target: []u8, project: *mut Build::Project) -> []u8 {
+    let fileName = concat(target, ".con");
+    return "";
 };

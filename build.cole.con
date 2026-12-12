@@ -1,7 +1,7 @@
 {
     .name = "jenk",
     .version = "v0.0.0",
-    .description = "A small voxel game engine.",
+    .description = "A small 2D game engine.",
 
     .cc = "",
     .cflags = [],
@@ -20,6 +20,7 @@
                 { .file = "gcc",   .argv = ["-c", "thirdparty/microui/src/microui.c", "-o", "thirdparty/microui/microui.o"] },
                 { .file = "ar",     .argv = ["rcs", "thirdparty/microui/libmicroui.a", "-o", "thirdparty/microui/microui.o"] }
             ],
+            .dependOnFiles = ["thirdparty/microui/src/microui.c"],
             .dirs = ["thirdparty/microui/"],
             .artifacts = ["microui"]
         },
@@ -27,15 +28,16 @@
             .name = "box2d",
             .action = [
                 { .file = "git", .argv = ["clone", "--depth=1", "https://github.com/erincatto/box2d.git", "thirdparty/box2d"] },
-                { .file = "cmake",  .argv = ["-S", "thirdparty/box2d", "-B", "thirdparty/box2d/build", "--preset", "linux-release"] },
-                { .file = "cmake",  .argv = ["-S", "thirdparty/box2d", "-B", "thirdparty/box2d/build", "--preset", "linux-release", "--build"] }
+                { .file = "sh",  .argv = ["-c", "cd thirdparty/box2d && zig build -Doptimize=fast"] }
             ],
-            .dirs = ["thirdparty/box2d/build"],
+            .dependOnFiles = ["thirdparty/box2d/build.zig"],
+            .dirs = ["thirdparty/box2d/zig-out"],
             .artifacts = ["box2d"]
         },
         {
             .name = "raylib",
             .action = [],
+            .dependOnFiles = [],
             .dirs = [],
             .artifacts = ["raylib"]
         }
