@@ -17,12 +17,21 @@
             .name = "microui",
             .action = [
                 { .file = "git",   .argv = ["clone", "--depth=1", "https://github.com/rxi/microui.git", "thirdparty/microui"] },
-                { .file = "mkdir", .argv = ["-p", "thirdparty/microui/"] },
                 { .file = "gcc",   .argv = ["-c", "thirdparty/microui/src/microui.c", "-o", "thirdparty/microui/microui.o"] },
                 { .file = "ar",     .argv = ["rcs", "thirdparty/microui/libmicroui.a", "-o", "thirdparty/microui/microui.o"] }
             ],
             .dirs = ["thirdparty/microui/"],
             .artifacts = ["microui"]
+        },
+        {
+            .name = "box2d",
+            .action = [
+                { .file = "git", .argv = ["clone", "--depth=1", "https://github.com/erincatto/box2d.git", "thirdparty/box2d"] },
+                { .file = "cmake",  .argv = ["-S", "thirdparty/box2d", "-B", "thirdparty/box2d/build", "--preset", "linux-release"] },
+                { .file = "cmake",  .argv = ["-S", "thirdparty/box2d", "-B", "thirdparty/box2d/build", "--preset", "linux-release", "--build"] }
+            ],
+            .dirs = ["thirdparty/box2d/build"],
+            .artifacts = ["box2d"]
         },
         {
             .name = "raylib",

@@ -1,5 +1,6 @@
-import std::io::memorystream;
 import std::meta::parse as parse;
+import std::io::file as File;
+import std::io::memorystream;
 import std::string;
 import std::debug;
 import std::fmt;
@@ -54,6 +55,15 @@ Usage:
     clean         : Clean build directories and caches.
             "));
         }
+        if streq(arg, "clean") {
+            project = project.step(Build::Step
+                ::init(gpa, "clean", Build::Step::DefaultOptions)
+                .command("rm", ("-rf", "build"))
+                .command("rm", ("-rf", "thirdparty")));
+
+            run = false;
+            target = "clean";
+        }
         else if streq(arg, "run") {
             if i == args.len {
                 print(("Error: Expected target name after 'run'."));
@@ -106,6 +116,10 @@ let fetchDependencies = fn (settings: *Settings, project: *mut Build::Project) -
     let prepare: mut any = Build::Step::init(gpa, "prepare", Build::Step::DefaultOptions);
 
     for settings.dependencies, |dependency| {
+        if File::exists(gpa, concat("thirdparty/", dependency.name)) {
+            continue;
+        }
+
         for dependency.action, |act| {
             prepare = prepare.command(act.file, act.argv);
         }
@@ -116,21 +130,20 @@ let fetchDependencies = fn (settings: *Settings, project: *mut Build::Project) -
     return false;
 };
 
-let objectFromTarget = fn (target: []u8) -> []u8 {
-    let suffix  = "cole.con";
-    let backing = gpa.alloc(u8)(target.len + suffix.len).Ok;
+let concat = fn (a: []u8, b: []u8) -> []u8 {
+    let backing = gpa.alloc(u8)(a.len + b.len).Ok;
     let stream  = MemoryStream::init(backing);
     let out     = stream.&.ostream();
-    std::fmt::write("%.%", ([]u8, []u8))((target, suffix), out);
+    std::fmt::write("%%", ([]u8, []u8))((a, b), out);
     return stream.&.slice();
 };
 
 let runTarget = fn (target: []u8, project: *mut Build::Project) -> []u8 {
-    let fileName = objectFromTarget(target);
+    let fileName = concat(target, ".con");
     return "prepare";
 };
 
 let buildTarget = fn (target: []u8, project: *mut Build::Project) -> []u8 {
-    let fileName = objectFromTarget(target);
+    let fileName = concat(target, ".con");
     return "prepare";
 };
