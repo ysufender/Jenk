@@ -1,0 +1,53 @@
+import std;
+
+pub let Object = struct {
+    tree      : *mut Tree,
+    id        : u32,
+    generation: u32,
+};
+
+pub let CapabilityPool = fn (comptime T: type) -> type {
+    return struct {
+        let Self = this();
+        sparse: []u32,
+        owners: []u32,
+        data: []T,
+
+        pub let getDenseIdx = fn (self: *Self, id: u32) -> std::Option(u32) {
+            if id >= self.sparse.len { return (@None, ()); }
+
+            let denseplusone = self.sparse[id];
+            return
+                if (denseplusone == 0) (@None, ())
+                else (@Some, denseplusone - 1);
+        };
+    };
+};
+
+pub let Tree = struct {
+    entityCount: u32,
+    capacity:    u32,
+    nextId:      u32,
+
+    generations: []u32,
+    alive:       []bool,
+    freeIds:     []u32,
+
+    names: [][]u8,
+
+    capabilities: struct {
+        audio: CapabilityPool(AudioCapability),
+        video: CapabilityPool(VideoCapability),
+        disco: CapabilityPool(DiscoCapability),
+    },
+};
+
+pub let AudioCapability = struct {
+};
+
+pub let VideoCapability = struct {
+};
+
+pub let DiscoCapability = struct {
+};
+

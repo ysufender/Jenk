@@ -11,9 +11,10 @@ import extra::build as Build;
 
 let MemoryStream = std::io::memorystream::MemoryStream;
 
-let Settings = Build::Settings([][]u8);
-let GameSettings = Build::Settings(u8);
-let EngineSettings = Build::Settings(u8);
+let Settings = Build::Settings(struct {
+    cc: []u8,
+    cflags: [][]u8,
+});
 
 let gpa = std::c::Allocator;
 let streq = std::string::equals;
@@ -24,7 +25,7 @@ let main = fn (args: [][]u8) -> i32 {
     switch rset {
         @Some -> { }
         else -> {
-            print(("Failed to read build config file 'build.cole.on'."));
+            print(("Failed to read build config file 'build.cole.con'."));
             return 1;
         }
     }
@@ -37,8 +38,7 @@ let main = fn (args: [][]u8) -> i32 {
         return 1;
     }
 
-    let run   : mut bool = false;
-    let target: mut []u8 = "engine";
+    let target: mut []u8 = "build";
 
     let i: mut u32 = 0;
     while i < args.len {
@@ -60,26 +60,13 @@ Usage:
                 .command("rm", ("-rf", "build"))
                 .command("rm", ("-rf", "thirdparty")));
 
-            run = false;
             target = "clean";
         }
         else if streq(arg, "run") {
-            if i == args.len {
-                print(("Error: Expected target name after 'run'."));
-                return 1;
-            }
-
-            run = true;
             target = args[i];
             break;
         }
         else if streq(arg, "build") {
-            if i == args.len {
-                print(("Error: Expected target name after 'build'."));
-                return 1;
-            }
-
-            run = false;
             target = args[i];
             break;
         }
@@ -89,14 +76,7 @@ Usage:
         }
     }
 
-    for settings.extra, |supportedTarget| {
-        if streq(supportedTarget, target) {
-            target = buildTarget(target, project.&);
-            if run {
-                // target = runTarget(target, project.&);
-            }
-        }
-    }
+    build(settings.&, project.&);
 
     std::debug::print("Building for step '%'", ([]u8))((target));
     switch project.build(target) {
@@ -125,26 +105,18 @@ let fetchDependencies = fn (settings: *Settings, project: *mut Build::Project) -
     return false;
 };
 
-let concat = fn (a: []u8, b: []u8) -> []u8 {
-    let backing = gpa.alloc(u8)(a.len + b.len).Ok;
-    let stream  = MemoryStream::init(backing);
-    let out     = stream.&.ostream();
-    std::fmt::write("%%", ([]u8, []u8))((a, b), out);
-    return stream.&.slice();
+let concat = fn (T: type) -> *fn ([]T, []T) -> []T {
+    return fn (a: []T, b: []T) -> []T {
+        let backing = gpa.alloc(T)(a.len + b.len).Ok;
+        for 0..a.len, |idx| { backing[idx] = a[idx]; }
+        for a.len..a.len + b.len, |idx| { backing[idx] = b[idx - a.len]; }
+        return backing;
+    };
 };
 
-let buildTarget = fn (target: []u8, project: *mut Build::Project) -> []u8 {
-    let fileName = concat(target, ".con");
-    
+let build = fn (settings: *Settings, project: *mut Build::Project) -> void {
     project.* = project
         .step(Build::Step
             ::init(gpa, "build", Build::Step::DefaultOptions)
-            .dependOnStep("prepare"));
-
-    return "build";
-};
-
-let runTarget = fn (target: []u8, project: *mut Build::Project) -> []u8 {
-    let fileName = concat(target, ".con");
-    return "";
+            .command(settings.extra.cc, settings.extra.cflags));
 };

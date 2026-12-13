@@ -1,0 +1,3 @@
+pub let Error = enum {
+    AllocatorError,
+};

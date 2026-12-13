@@ -43,8 +43,8 @@
         }
     ],
 
-    .extra = [
-        "engine",
-        "game"
-    ]
+    .extra = {
+        .cc = "cole-v0.3.0-fast-linux-x86_64",
+        .cflags = ["--supress-warnings", "-I", "../Cole/stdlib", "--static", "-I", "src", "main.cole"]
+    }
 }
