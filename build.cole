@@ -1,6 +1,9 @@
 import std::meta::parse as parse;
+import std::c::process as Proc;
 import std::io::file as File;
 import std::io::memorystream;
+import std::io::directory;
+import std::memory;
 import std::string;
 import std::debug;
 import std::fmt;
@@ -8,13 +11,12 @@ import std::io;
 import std::c;
 
 import extra::build as Build;
+import extra::cbind as CBind;
 
 let MemoryStream = std::io::memorystream::MemoryStream;
+let Dir = std::io::directory::Dir;
 
-let Settings = Build::Settings(struct {
-    cc: []u8,
-    cflags: [][]u8,
-});
+let Settings = Build::Settings(u8);
 
 let gpa = std::c::Allocator;
 let streq = std::string::equals;
@@ -84,10 +86,93 @@ Usage:
             std::debug::print("Error: %", ([]u8))((err));
             return 1;
         }
-        else -> print(("Success!"));
+        else -> { }
     }
 
+    if !std::string::equals(target, "clean") and createBindings(settings.&, project.&) {
+        print(("Error while creating C -> Cole bindings."));
+        return 1;
+    }
+
+    print(("Success!"));
     return 0;
+};
+
+// returns true if an error occurs
+let createBindings = fn (settings: *Settings, project: *Build::Project) -> bool {
+    print(("Generating bindings..."));
+    let hadErr: mut bool = false;
+
+    for settings.dependencies, |dependency| {
+        for dependency.dirs, |dirPath| {
+            let includePath = concat(u8)(concat(u8)(concat(u8)(dirPath, "/include/"), dependency.name), "/");
+
+            let dres = Dir::open(gpa, includePath);
+            switch dres {
+                @Some -> { }
+                @None -> {
+                    std::debug::print("Failed to open directory '%'.", ([]u8))((includePath));
+                    hadErr = true;
+                    continue;
+                }
+            }
+
+            let dir = dres.Some;
+            let iter = dir.query(gpa);
+
+            std::debug::print("Querying '%'...", ([]u8))((includePath));
+            while true {
+                let entry: mut Dir::Entry = undefined;
+                switch iter.&.next() {
+                    @Some -> |e| entry = e;
+                    else -> break;
+                }
+
+                std::debug::print("Entry: % - %", ([]u8, typeOf(entry.type)))((entry.name, entry.type));
+                if entry.type != @RegularFile or !std::memory::endsWith(u8)(entry.name, ".h") {
+                    continue;
+                }
+                
+                let infilename = concat(u8)(includePath, entry.name);
+                let sres = Proc::spawn("gcc", (
+                    "-E",
+                    "-P",
+                    infilename,
+                ), gpa);
+
+                if sres.tag == @Err or sres.Ok.exitCode != 0 {
+                    std::debug::print("Error while preprocessing header '%'", ([]u8))((infilename));
+                    hadErr = true;
+                    continue;
+                }
+
+                let source = sres.Ok.stdout;
+
+                let outfilename = concat(u8)(includePath, concat(u8)(entry.name, ".cole"));
+                let outfileres = File::Output::open(gpa, outfilename, false, false);
+                if outfileres.tag == @None {
+                    std::debug::print("Error while opening cole file '%'", ([]u8))((outfilename));
+                    hadErr = true;
+                    continue;
+                }
+                let outfile = outfileres.Some;
+                let out = outfile.stream();
+
+                std::debug::print("Generating '%'...", ([]u8))((outfilename));
+                let res = CBind::fromSource(gpa, source, out);
+                _ = out.close();
+                switch res {
+                    @Err -> |msg| {
+                        std::debug::print("Failed to generate '%': %", ([]u8, []u8))((outfilename, msg));
+                        hadErr = true;
+                    }
+                    else -> { }
+                }
+            }
+        }
+    }
+
+    return hadErr;
 };
 
 // returns true if an error occurs
@@ -118,5 +203,6 @@ let build = fn (settings: *Settings, project: *mut Build::Project) -> void {
     project.* = project
         .step(Build::Step
             ::init(gpa, "build", Build::Step::DefaultOptions)
-            .command(settings.extra.cc, settings.extra.cflags));
+            .dependOnStep("prepare"));
+            // .command(settings.cc, settings.cflags));
 };

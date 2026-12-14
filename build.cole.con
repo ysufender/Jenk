@@ -3,8 +3,8 @@
     .version = "v0.0.0",
     .description = "A small 2D game engine.",
 
-    .cc = "",
-    .cflags = [],
+    .cc = "cole-v0.3.0-fast-linux-x86_64",
+    .cflags = ["--supress-warnings", "-I", "../Cole/stdlib", "--static", "-I", "src", "main.cole"],
 
     .as = "",
     .asflags = [],
@@ -17,11 +17,13 @@
             .name = "microui",
             .action = [
                 { .file = "git",   .argv = ["clone", "--depth=1", "https://github.com/rxi/microui.git", "thirdparty/microui"] },
-                { .file = "gcc",   .argv = ["-c", "thirdparty/microui/src/microui.c", "-o", "thirdparty/microui/microui.o"] },
-                { .file = "ar",     .argv = ["rcs", "thirdparty/microui/libmicroui.a", "-o", "thirdparty/microui/microui.o"] }
+                { .file = "mkdir", .argv = ["-p", "thirdparty/microui/build/include/microui"] },
+                { .file = "gcc",   .argv = ["-c", "thirdparty/microui/src/microui.c", "-o", "thirdparty/microui/build/microui.o"] },
+                { .file = "ar",    .argv = ["rcs", "thirdparty/microui/build/libmicroui.a", "-o", "thirdparty/microui/build/microui.o"] },
+                { .file = "sh",    .argv = ["-c", "cp thirdparty/microui/src/*.h thirdparty/microui/build/include/microui/"] }
             ],
             .dependOnFiles = ["thirdparty/microui/src/microui.c"],
-            .dirs = ["thirdparty/microui/"],
+            .dirs = ["thirdparty/microui/build"],
             .artifacts = ["microui"]
         },
         {
@@ -43,8 +45,5 @@
         }
     ],
 
-    .extra = {
-        .cc = "cole-v0.3.0-fast-linux-x86_64",
-        .cflags = ["--supress-warnings", "-I", "../Cole/stdlib", "--static", "-I", "src", "main.cole"]
-    }
+    .extra = 0
 }

@@ -25,15 +25,17 @@ pub let CapabilityPool = fn (comptime T: type) -> type {
 };
 
 pub let Tree = struct {
+    gpa        : 
+
     entityCount: u32,
-    capacity:    u32,
-    nextId:      u32,
+    capacity   : u32,
+    nextId     : u32,
 
     generations: []u32,
-    alive:       []bool,
-    freeIds:     []u32,
+    alive      : []bool,
+    freeIds    : []u32,
 
-    names: [][]u8,
+    names      : [][]u8,
 
     capabilities: struct {
         audio: CapabilityPool(AudioCapability),
