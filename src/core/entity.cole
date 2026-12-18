@@ -44,13 +44,14 @@ pub let Tree = struct {
 
     pub let NullID = 0;
 
-    gpa        : Allocator,
-    objectCount: mut u32,
-    nextID     : mut u32,
-    generations: mut Generations,
-    alive      : mut AliveMap,
-    freeIDs    : mut FreeStack,
-    names      : mut NameList,
+    gpa         : Allocator,
+    objectCount : mut u32,
+    nextID      : mut u32,
+    generations : mut Generations,
+    alive       : mut AliveMap,
+    freeIDs     : mut FreeStack,
+    names       : mut NameList,
+    capabilities: Capability::Collection(),
     
     pub let removeObject = fn (self: *mut Tree, id: ObjectID) -> void {
         if id == NullID { return; }
@@ -151,9 +152,9 @@ pub let Capability = sturct {
         let defs = typeInfo(Capability).Struct.definitions;
         let capDefs = defs[std::meta::definitonIndex(Capability, "Audio")..defs.len];
         
-        let fields: [capDefs.len]mut builtin::TypeInfo = default;
-        for 0..fields.len, |idx| {
-            fields[idx] = (
+        let capabilitiesList: [capDefs.len]mut builtin::TypeInfo = default;
+        for 0..capabilitiesList.len, |idx| {
+            capabilitiesList[idx] = (
                 true,
                 capDefs[idx].name,
                 MultiArrayList(struct {
@@ -169,16 +170,16 @@ pub let Capability = sturct {
         let ChildCapabilities = newType((@Struct (
             false,
             "",
-            fields[0..fields.len],
+            capabilitiesList[0..capabilitiesList.len],
             default,
             false,
         )));
         
-        let sparses: [fields.len]mut builtin::TypeInfo = default;
-        for 0..sparses.len, |idx| {
-            sparses[idx] = (
+        let sparsesList: [capabilitiesList.len]mut builtin::TypeInfo = default;
+        for 0..sparsesList.len, |idx| {
+            sparsesList[idx] = (
                 true,
-                fields[idx].name,
+                capabilitiesList[idx].name,
                 ArrayList(u32),
                 false,
                 (@None, ()),
@@ -188,7 +189,7 @@ pub let Capability = sturct {
         let ChildSparses = newType((@Struct, (
             false,
             "",
-            sparses[0..sparses.len],
+            sparsesList[0..sparsesList.len],
             default,
             false,
         )));
@@ -199,7 +200,47 @@ pub let Capability = sturct {
             sparses     : ChildSparses,
             capabilities: ChildCapabilities,
             
-            // @TODO Continue adding necessary helper functions here
+            pub let init = default; // @TODO Continue from here
+            
+            pub let addCapability = #(@generic) fn (CapabilityType: type) -> *fn (*mut Self, Allocator, ObjectID, u32, CapabilityType) -> bool {
+                return fn (self: *mut Self, gpa: Allocator, id: ObjectID, gen: u32, capability: CapabilityType) -> bool {
+                    if id == Tree::NullID { return false; }
+                    
+                    if id >= field(self.sparses, typeName(CapabilityType)).items.len {
+                        return false;
+                    }
+                    
+                    let fail = field(self.capabilities, typeName(CapabilityType)).&.append(gpa, (id, gen, capability)).tag == @Err;
+                    if fail {
+                        field(self.capabilities, typeName(CapabilityType)).&.remove(field(self.capabilities, typeName(CapabilityType)).len);
+                        return false;
+                    }
+                    
+                    return true,
+                };
+            };
+            
+            pub let addOneSparse = fn (self: *mut Self, gpa: Allocator) -> bool {
+                let results: [sparses.len]bool = default;
+                let result: u32 = 0;
+            
+                for #(@inline) 0..sparses.len, |idx| {
+                    results[idx] = field(self.sparses, sparses[idx].name).&.addOne(gpa).tag == @Ok;
+                    result = result + cast(results[idx]);
+                }
+                
+                if result == sparses.len {
+                    return true;
+                }
+                
+                for #(@inline) 0..sparses.len, |idx| {
+                    if !results[idx] {
+                        _ = field(self.sparses, sparses[idx].name).&.remove(field(self.sparses, sparses[idx].name).items.len - 1);
+                    }
+                }
+                
+                return false;
+            };
         };
     };
     
