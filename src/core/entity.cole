@@ -1,55 +1,240 @@
+import builtin;
+
+import std::collections::multiarraylist as marraylist_module;
+import std::collections::arraylist as arraylist_module;
+import std::memory::allocator as allocator_module;
+import std::collections::bitset as bitset_module;
+import std::collections::stack as stack_module;
+import std::string;
+import std::debug;
 import std;
 
+let Allocator      = allocator_module::Allocator;
+let ArrayList      = arraylist_module::ArrayList;
+let MultiArrayList = marraylist_module::MultiArrayList;
+let DynamicBitSet  = bitset_module::DynamicBitSet;
+let StaticBitSet   = bitset_module::StaticBitSet;
+let Stack          = stack_module::Stack;
+let Opt            = std::Option;
+
+let assertFmt = std::debug::assertFmt;
+
+pub let ObjectID = u32;
+
 pub let Object = struct {
+    ctx       : *mut void,
     tree      : *mut Tree,
-    id        : u32,
+    id        : ObjectID,
     generation: u32,
-};
+    
+    pub let isNull = fn (self: *Object) -> bool {
+        return self.id == 0;
+    };
 
-pub let CapabilityPool = fn (comptime T: type) -> type {
-    return struct {
-        let Self = this();
-        sparse: []u32,
-        owners: []u32,
-        data: []T,
-
-        pub let getDenseIdx = fn (self: *Self, id: u32) -> std::Option(u32) {
-            if id >= self.sparse.len { return (@None, ()); }
-
-            let denseplusone = self.sparse[id];
-            return
-                if (denseplusone == 0) (@None, ())
-                else (@Some, denseplusone - 1);
-        };
+    pub let name = fn (self: *Object) -> []u8 {
+        return self.tree.names.items[self.id];
     };
 };
 
 pub let Tree = struct {
-    gpa        : 
+    let Generations = ArrayList(u32);
+    let AliveMap    = DynamicBitSet(u32);
+    let FreeStack   = Stack(ObjectID);
+    let NameList    = ArrayList([]u8);
 
-    entityCount: u32,
-    capacity   : u32,
-    nextId     : u32,
+    pub let NullID = 0;
 
-    generations: []u32,
-    alive      : []bool,
-    freeIds    : []u32,
+    gpa        : Allocator,
+    objectCount: mut u32,
+    nextID     : mut u32,
+    generations: mut Generations,
+    alive      : mut AliveMap,
+    freeIDs    : mut FreeStack,
+    names      : mut NameList,
+    
+    pub let removeObject = fn (self: *mut Tree, id: ObjectID) -> void {
+        if id == NullID { return; }
+    
+        _ = self.freeIDs.&.push(self.gpa, id);
+        _ = self.alive.&.unset(id);
+        self.objectCount = self.objectCount - 1;
+    };
 
-    names      : [][]u8,
+    pub let addObject = fn (self: *mut Tree, name: []u8, context: *mut void) -> mut Object {
+        let id: mut u32 = 0;
+        switch self.freeIDs.&.pop() {
+            @Some -> |free| {
+                id = free;
+            }
+            @None -> {
+                let res1 = self.names.&.addOne(self.gpa).tag == @Err;
+                let res2 = !self.alive.&.append(self.gpa, true);
+                let res3 = self.generations.&.addOne(self.gpa).tag == @Err;
+                
+                if res1 or res2 or res3 {
+                    if !res1 { _ = self.names.&.remove(self.names.items.len - 1); }
+                    if !res2 { _ = self.alive.&.resize(self.gpa, self.alive.bitCount - 1, false); }
+                    if !res3 { _ = self.generations.&.remove(self.generations.items.len - 1); }
+                    return (default, self, NullID, 0);
+                }
+                
+                id = self.nextID;
+                self.nextID = self.nextID + 1;
+                assertFmt("Assertion failure: id: % != names: %", (u32, u32))(self.nextID == self.names.items.len, (self.nextID, self.names.items.len));
+                assertFmt("Assertion failure: id: % != alive: %", (u32, u32))(self.nextID == self.alive.bitCount, (self.nextID, self.alive.bitCount));
+                assertFmt("Assertion failure: id: % != generations: %", (u32, u32))(self.nextID == self.generations.items.len, (self.nextID, self.generations.items.len));
+            }
+        }
 
-    capabilities: struct {
-        audio: CapabilityPool(AudioCapability),
-        video: CapabilityPool(VideoCapability),
-        disco: CapabilityPool(DiscoCapability),
-    },
+        self.names.items[id] = name;
+        self.generations.items[id] = self.generations.items[id] + 1;
+        _ = self.alive.&.set(id, true); // @Note assume true since we have enough space
+        self.objectCount = self.objectCount + 1;
+
+        return (context, self, id, self.generations.items[id]);
+    };
+
+    pub let deinit = fn (self: *mut Tree) -> void {
+        self.generations.&.deinit(self.gpa);
+        self.alive.&.deinit(self.gpa);
+        self.freeIDs.&.deinit(self.gpa);
+        self.names.&.deinit(self.gpa);
+
+        for #(@inline) typeInfo(typeOf(self.capabilities)).Struct.fields, |fld| {
+            field(self.capabilities, fld.name).&.deinit(self.gpa);
+        }
+    };
+
+    pub let init = fn (gpa: Allocator, prealloc: u32) -> mut Tree {
+        let genres   = Generations::init(gpa, prealloc);
+        let aliveres = AliveMap::init(gpa, prealloc, false);
+        let freeres  = FreeStack::init(gpa, prealloc);
+        let nameres  = NameList::init(gpa, prealloc);
+
+        if
+            genres.tag == @None
+            or aliveres.tag == @None
+            or freeres .tag == @None
+            or nameres .tag == @None
+            switch genres    { @Some -> |s| s.&.deinit(gpa); else -> { } }
+            switch aliveres  { @Some -> |s| s.&.deinit(gpa); else -> { } }
+            switch freeres   { @Some -> |s| s.&.deinit(gpa); else -> { } }
+            switch nameres   { @Some -> |s| s.&.deinit(gpa); else -> { } }
+
+            return (Allocator::Failing, 0, 0, default, default, default, default, default, default);
+        }
+        
+        let self = Tree(
+            gpa,
+            0,
+            0,
+            genres.Some,
+            aliveres.Some,
+            freeres.Some,
+            nameres.Some,
+        );
+
+        _ = self.&.addObject("__NullObj__", default);
+
+        return self;
+    };
 };
 
-pub let AudioCapability = struct {
-};
 
-pub let VideoCapability = struct {
-};
+//
+// Capabilities
+//
+pub let Capability = sturct {
+    let Properties = StaticBitSet(u32);
+    
+    pub let Collection = fn () -> type {
+        let defs = typeInfo(Capability).Struct.definitions;
+        let capDefs = defs[std::meta::definitonIndex(Capability, "Audio")..defs.len];
+        
+        let fields: [capDefs.len]mut builtin::TypeInfo = default;
+        for 0..fields.len, |idx| {
+            fields[idx] = (
+                true,
+                capDefs[idx].name,
+                MultiArrayList(struct {
+                    owner     : ObjectID,
+                    generation: u32,
+                    data      : field(Capability, capDefs[idx].name),
+                }),
+                false,
+                (@None, ()),
+            );
+        }
+        
+        let ChildCapabilities = newType((@Struct (
+            false,
+            "",
+            fields[0..fields.len],
+            default,
+            false,
+        )));
+        
+        let sparses: [fields.len]mut builtin::TypeInfo = default;
+        for 0..sparses.len, |idx| {
+            sparses[idx] = (
+                true,
+                fields[idx].name,
+                ArrayList(u32),
+                false,
+                (@None, ()),
+            );
+        }
+        
+        let ChildSparses = newType((@Struct, (
+            false,
+            "",
+            sparses[0..sparses.len],
+            default,
+            false,
+        )));
+        
+        return struct {
+            let Self = this();
+            
+            sparses     : ChildSparses,
+            capabilities: ChildCapabilities,
+            
+            // @TODO Continue adding necessary helper functions here
+        };
+    };
+    
+    //
+    // Capabilities, starting: 2
+    //
 
-pub let DiscoCapability = struct {
+    pub let Audio = struct {
+        properties: Properties,
+        
+        pub let Null = Audio(Properties::init(false));
+    };
+    
+    pub let Video = struct {
+        properties: Properties,
+        
+        pub let Null = Video(Properties::init(false));
+    };
+    
+    pub let Disco = struct {
+        properties: Properties,
+        
+        pub let Null = Disco(Properties::init(false));
+    };
+    
+    pub let Disco = struct {
+        properties: Properties,
+        
+        pub let Null = Disco(Properties::init(false));
+    };
+    
+    pub let Debug = struct {
+        tree: *Tree,
+        idx : ObjectID,
+    
+        pub let Null = Debug(default, Tree::NullID);
+    };
 };
-

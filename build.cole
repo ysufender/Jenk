@@ -16,7 +16,10 @@ import extra::cbind as CBind;
 let MemoryStream = std::io::memorystream::MemoryStream;
 let Dir = std::io::directory::Dir;
 
-let Settings = Build::Settings(u8);
+let Settings = Build::Settings(struct {
+    dir: []u8,
+    file: []u8,
+});
 
 let gpa = std::c::Allocator;
 let streq = std::string::equals;
@@ -65,11 +68,11 @@ Usage:
             target = "clean";
         }
         else if streq(arg, "run") {
-            target = args[i];
+            target = "run";
             break;
         }
         else if streq(arg, "build") {
-            target = args[i];
+            target = "build";
             break;
         }
         else {
@@ -79,9 +82,11 @@ Usage:
     }
 
     build(settings.&, project.&);
+    if streq(target, "run") {
+        run(settings.&, project.&);
+    }
 
-    std::debug::print("Building for step '%'", ([]u8))((target));
-    switch project.build(target) {
+    switch project.build(target, _) {
         @Some -> |err| {
             std::debug::print("Error: %", ([]u8))((err));
             return 1;
@@ -94,13 +99,11 @@ Usage:
         return 1;
     }
 
-    print(("Success!"));
     return 0;
 };
 
 // returns true if an error occurs
 let createBindings = fn (settings: *Settings, project: *Build::Project) -> bool {
-    print(("Generating bindings..."));
     let hadErr: mut bool = false;
 
     for settings.dependencies, |dependency| {
@@ -111,7 +114,7 @@ let createBindings = fn (settings: *Settings, project: *Build::Project) -> bool 
             switch dres {
                 @Some -> { }
                 @None -> {
-                    std::debug::print("Failed to open directory '%'.", ([]u8))((includePath));
+                    std::debug::print("Failed to open dir: %", ([]u8))((includePath));
                     hadErr = true;
                     continue;
                 }
@@ -120,15 +123,13 @@ let createBindings = fn (settings: *Settings, project: *Build::Project) -> bool 
             let dir = dres.Some;
             let iter = dir.query(gpa);
 
-            std::debug::print("Querying '%'...", ([]u8))((includePath));
             while true {
-                let entry: mut Dir::Entry = undefined;
+                let entry: mut Dir::Entry = default;
                 switch iter.&.next() {
                     @Some -> |e| entry = e;
                     else -> break;
                 }
 
-                std::debug::print("Entry: % - %", ([]u8, typeOf(entry.type)))((entry.name, entry.type));
                 if entry.type != @RegularFile or !std::memory::endsWith(u8)(entry.name, ".h") {
                     continue;
                 }
@@ -137,33 +138,33 @@ let createBindings = fn (settings: *Settings, project: *Build::Project) -> bool 
                 let sres = Proc::spawn("gcc", (
                     "-E",
                     "-P",
+                    "-w",
                     infilename,
                 ), gpa);
 
                 if sres.tag == @Err or sres.Ok.exitCode != 0 {
-                    std::debug::print("Error while preprocessing header '%'", ([]u8))((infilename));
+                    std::debug::print("Failed to preprocess file: %", ([]u8))((infilename));
                     hadErr = true;
                     continue;
                 }
 
                 let source = sres.Ok.stdout;
 
-                let outfilename = concat(u8)(includePath, concat(u8)(entry.name, ".cole"));
+                let outfilename = concat(u8)(includePath, concat(u8)(entry.name[0..entry.name.len - 2], ".cole"));
                 let outfileres = File::Output::open(gpa, outfilename, false, false);
                 if outfileres.tag == @None {
-                    std::debug::print("Error while opening cole file '%'", ([]u8))((outfilename));
+                    std::debug::print("Failed to open file: %", ([]u8))((outfilename));
                     hadErr = true;
                     continue;
                 }
                 let outfile = outfileres.Some;
                 let out = outfile.stream();
 
-                std::debug::print("Generating '%'...", ([]u8))((outfilename));
                 let res = CBind::fromSource(gpa, source, out);
                 _ = out.close();
                 switch res {
                     @Err -> |msg| {
-                        std::debug::print("Failed to generate '%': %", ([]u8, []u8))((outfilename, msg));
+                        std::debug::print("Failed to generate bindings: %", ([]u8))((msg));
                         hadErr = true;
                     }
                     else -> { }
@@ -199,10 +200,18 @@ let concat = fn (T: type) -> *fn ([]T, []T) -> []T {
     };
 };
 
+let run = fn (settings: *Settings, project: *mut Build::Project) -> void {
+    project.* = project
+        .step(Build::Step
+            ::init(gpa, "run", Build::Step::DefaultOptions)
+            .dependOnStep("prepare")
+            .command(settings.cc, ("--run", settings.extra.file, "-I", settings.extra.dir, "-I", "src", "-o", "test")));
+};
+
 let build = fn (settings: *Settings, project: *mut Build::Project) -> void {
     project.* = project
         .step(Build::Step
             ::init(gpa, "build", Build::Step::DefaultOptions)
-            .dependOnStep("prepare"));
-            // .command(settings.cc, settings.cflags));
+            .dependOnStep("prepare")
+            .command(settings.cc, concat([]u8)(settings.cflags, ("-o", settings.name))));
 };

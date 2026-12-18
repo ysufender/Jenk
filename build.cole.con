@@ -3,8 +3,8 @@
     .version = "v0.0.0",
     .description = "A small 2D game engine.",
 
-    .cc = "cole-v0.3.0-fast-linux-x86_64",
-    .cflags = ["--supress-warnings", "-I", "../Cole/stdlib", "--static", "-I", "src", "main.cole"],
+    .cc = "cole-v0.5.0-fast-linux-x86_64",
+    .cflags = ["--supress-warnings", "-I", "../Cole/stdlib", "-I", "src", "main.cole", "-I", "test"],
 
     .as = "",
     .asflags = [],
@@ -45,5 +45,8 @@
         }
     ],
 
-    .extra = 0
+    .extra = {
+        .dir = "../Cole/stdlib",
+        .file = "test/main.cole"
+    }
 }

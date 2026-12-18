@@ -1,0 +1,16 @@
+import std::debug;
+import std::c;
+
+import core::entity as Entity;
+
+let print = fn (msg: []u8) -> void { std::debug::print("%", ([]u8))((msg)); };
+
+let main = fn (args: [][]u8) -> i32 {
+    let tree = Entity::Tree::init(std::c::Allocator, 126);
+    defer tree.&.deinit();
+    
+    let obj = tree.&.addObject("Test", default);
+    obj.&.addCapability("debug")((tree.&, obj.id));
+    
+    return 0;
+};
