@@ -1,3 +1,10 @@
+/*
+    For Some reason, the stdlib errors out with
+    COMPTIME FOLDER: Comptime evaluation of variable of type '[]builtin::TypeInfo' is not possible.
+    for line 19:9 of multiarraylist.cole. It is either a compiler bug or something here triggers
+    a false alarm in there.
+*/
+
 import builtin;
 
 import std::collections::multiarraylist as marraylist_module;
@@ -5,8 +12,7 @@ import std::collections::arraylist as arraylist_module;
 import std::memory::allocator as allocator_module;
 import std::collections::bitset as bitset_module;
 import std::collections::stack as stack_module;
-import std::string;
-import std::debug;
+import std::meta;
 import std;
 
 let Allocator      = allocator_module::Allocator;
@@ -17,8 +23,6 @@ let StaticBitSet   = bitset_module::StaticBitSet;
 let Stack          = stack_module::Stack;
 let Opt            = std::Option;
 
-let assertFmt = std::debug::assertFmt;
-
 pub let ObjectID = u32;
 
 pub let Object = struct {
@@ -26,12 +30,39 @@ pub let Object = struct {
     tree      : *mut Tree,
     id        : ObjectID,
     generation: u32,
-    
-    pub let isNull = fn (self: *Object) -> bool {
+
+    pub let null = fn (self: *Object) -> bool {
         return self.id == 0;
     };
 
     pub let name = fn (self: *Object) -> []u8 {
+        if self.tree == default {
+            return "";
+        }
+
+        if self.id == 0 {
+            return "";
+        }
+
+        if self.id >= self.tree.nextID {
+            return "";
+        }
+
+        if self.tree.generations.items[self.id] != self.generation {
+            return "";
+        }
+
+        switch self.tree.alive.get(self.id) {
+            @Some -> |alive| {
+                if !alive {
+                    return "";
+                }
+            }
+            @None -> {
+                return "";
+            }
+        }
+
         return self.tree.names.items[self.id];
     };
 };
@@ -51,48 +82,87 @@ pub let Tree = struct {
     alive       : mut AliveMap,
     freeIDs     : mut FreeStack,
     names       : mut NameList,
-    capabilities: Capability::Collection(),
-    
-    pub let removeObject = fn (self: *mut Tree, id: ObjectID) -> void {
-        if id == NullID { return; }
-    
-        _ = self.freeIDs.&.push(self.gpa, id);
-        _ = self.alive.&.unset(id);
-        self.objectCount = self.objectCount - 1;
-    };
+    capabilities: mut Capability::Collection(),
 
     pub let addObject = fn (self: *mut Tree, name: []u8, context: *mut void) -> mut Object {
-        let id: mut u32 = 0;
+        let id: mut ObjectID = 0;
+
         switch self.freeIDs.&.pop() {
             @Some -> |free| {
                 id = free;
-            }
-            @None -> {
-                let res1 = self.names.&.addOne(self.gpa).tag == @Err;
-                let res2 = !self.alive.&.append(self.gpa, true);
-                let res3 = self.generations.&.addOne(self.gpa).tag == @Err;
-                
-                if res1 or res2 or res3 {
-                    if !res1 { _ = self.names.&.remove(self.names.items.len - 1); }
-                    if !res2 { _ = self.alive.&.resize(self.gpa, self.alive.bitCount - 1, false); }
-                    if !res3 { _ = self.generations.&.remove(self.generations.items.len - 1); }
+
+                if id == NullID or id >= self.nextID {
                     return (default, self, NullID, 0);
                 }
-                
+            }
+            @None -> {
+                if self.nextID == 0xFFFFFFFF {
+                    return (default, self, NullID, 0);
+                }
+
                 id = self.nextID;
+
+                let hadErr: mut bool = false;
+
+                let nameRes = self.names.&.addOne(self.gpa);
+                defer if hadErr and nameRes.tag == @Ok { _ = self.names.&.remove(self.names.items.len - 1); }
+
+                let generationRes = self.generations.&.addOne(self.gpa);
+                defer if hadErr and generationRes.tag == @Ok { _ = self.generations.&.remove(self.generations.items.len - 1); }
+
+                let aliveRes = self.alive.&.append(self.gpa, true);
+                defer if hadErr and aliveRes { _ = self.alive.&.resize(self.gpa, self.alive.bitCount - 1, false); }
+
+                let capRes = self.capabilities.&.addOneSparse(self.gpa);
+                defer if hadErr and capRes { self.capabilities.&.popOneSparse(); }
+
+                hadErr = nameRes.tag != @Ok
+                         or generationRes.tag != @Ok
+                         or !aliveRes
+                         or !capRes
+                         or nameRes.Ok != id
+                         or generationRes.Ok != id
+                         or self.alive.bitCount != id + 1;
+
+                if hadErr { return (default, self, NullID, 0); }
+
+                self.generations.items[id] = 0;
                 self.nextID = self.nextID + 1;
-                assertFmt("Assertion failure: id: % != names: %", (u32, u32))(self.nextID == self.names.items.len, (self.nextID, self.names.items.len));
-                assertFmt("Assertion failure: id: % != alive: %", (u32, u32))(self.nextID == self.alive.bitCount, (self.nextID, self.alive.bitCount));
-                assertFmt("Assertion failure: id: % != generations: %", (u32, u32))(self.nextID == self.generations.items.len, (self.nextID, self.generations.items.len));
             }
         }
 
         self.names.items[id] = name;
         self.generations.items[id] = self.generations.items[id] + 1;
-        _ = self.alive.&.set(id, true); // @Note assume true since we have enough space
+        _ = self.alive.&.set(id, true);
         self.objectCount = self.objectCount + 1;
 
         return (context, self, id, self.generations.items[id]);
+    };
+
+    pub let removeObject = fn (self: *mut Tree, id: ObjectID) -> void {
+        if id == NullID or id >= self.nextID {
+            return;
+        }
+
+        switch self.alive.get(id) {
+            @Some -> |isAlive| {
+                if !isAlive {
+                    return;
+                }
+            }
+            @None -> {
+                return;
+            }
+        }
+
+        if self.freeIDs.&.push(self.gpa, id).tag == @Err {
+            return;
+        }
+
+        self.capabilities.&.removeObject(self.gpa, id, self.generations.items[id]);
+        _ = self.alive.&.unset(id);
+        self.names.items[id] = "";
+        self.objectCount = self.objectCount - 1;
     };
 
     pub let deinit = fn (self: *mut Tree) -> void {
@@ -100,32 +170,42 @@ pub let Tree = struct {
         self.alive.&.deinit(self.gpa);
         self.freeIDs.&.deinit(self.gpa);
         self.names.&.deinit(self.gpa);
-
-        for #(@inline) typeInfo(typeOf(self.capabilities)).Struct.fields, |fld| {
-            field(self.capabilities, fld.name).&.deinit(self.gpa);
-        }
+        self.capabilities.&.deinit(self.gpa);
     };
 
     pub let init = fn (gpa: Allocator, prealloc: u32) -> mut Tree {
+        let stackCapacity = if (prealloc == 0) 32 else prealloc;
+
         let genres   = Generations::init(gpa, prealloc);
-        let aliveres = AliveMap::init(gpa, prealloc, false);
-        let freeres  = FreeStack::init(gpa, prealloc);
+        let aliveres = AliveMap::init(gpa, 0, false);
+        let freeres  = FreeStack::init(gpa, stackCapacity);
         let nameres  = NameList::init(gpa, prealloc);
 
-        if
-            genres.tag == @None
-            or aliveres.tag == @None
-            or freeres .tag == @None
-            or nameres .tag == @None
-            switch genres    { @Some -> |s| s.&.deinit(gpa); else -> { } }
-            switch aliveres  { @Some -> |s| s.&.deinit(gpa); else -> { } }
-            switch freeres   { @Some -> |s| s.&.deinit(gpa); else -> { } }
-            switch nameres   { @Some -> |s| s.&.deinit(gpa); else -> { } }
+        if genres.tag == @None or aliveres.tag == @None or freeres.tag == @None or nameres.tag == @None {
+            switch genres {
+                @Some -> |s| s.&.deinit(gpa);
+                else -> { }
+            }
 
-            return (Allocator::Failing, 0, 0, default, default, default, default, default, default);
+            switch aliveres {
+                @Some -> |s| s.&.deinit(gpa);
+                else -> { }
+            }
+
+            switch freeres {
+                @Some -> |s| s.&.deinit(gpa);
+                else -> { }
+            }
+
+            switch nameres {
+                @Some -> |s| s.&.deinit(gpa);
+                else -> { }
+            }
+
+            return (Allocator::Failing, 0, 0, default, default, default, default, default);
         }
-        
-        let self = Tree(
+
+        let self: mut Tree = (
             gpa,
             0,
             0,
@@ -133,149 +213,332 @@ pub let Tree = struct {
             aliveres.Some,
             freeres.Some,
             nameres.Some,
+            default
         );
 
+        let Capabilities = typeOf(self.capabilities);
+        let capres = Capabilities::init(gpa, prealloc);
+
+        if capres.tag == @None {
+            self.generations.&.deinit(gpa);
+            self.alive.&.deinit(gpa);
+            self.freeIDs.&.deinit(gpa);
+            self.names.&.deinit(gpa);
+
+            return (Allocator::Failing, 0, 0, default, default, default, default, default);
+        }
+
+        self.capabilities = capres.Some;
+
         _ = self.&.addObject("__NullObj__", default);
+
+        if self.nextID != 1 {
+            self.&.deinit();
+            return (Allocator::Failing, 0, 0, default, default, default, default, default);
+        }
 
         return self;
     };
 };
 
-
-//
-// Capabilities
-//
-pub let Capability = sturct {
+pub let Capability = struct {
     let Properties = StaticBitSet(u32);
-    
+
     pub let Collection = fn () -> type {
         let defs = typeInfo(Capability).Struct.definitions;
-        let capDefs = defs[std::meta::definitonIndex(Capability, "Audio")..defs.len];
-        
-        let capabilitiesList: [capDefs.len]mut builtin::TypeInfo = default;
+        let capDefs = defs[0..std::meta::definitionIndex(Capability, "Audio") + 1];
+
+        let capabilitiesList: [capDefs.len]mut builtin::FieldInfo = default;
+
         for 0..capabilitiesList.len, |idx| {
             capabilitiesList[idx] = (
                 true,
                 capDefs[idx].name,
-                MultiArrayList(struct {
-                    owner     : ObjectID,
-                    generation: u32,
-                    data      : field(Capability, capDefs[idx].name),
+                mut MultiArrayList(struct {
+                    owner     : mut ObjectID,
+                    generation: mut u32,
+                    active    : mut bool,
+                    data      : mut field(Capability, capDefs[idx].name),
                 }),
                 false,
-                (@None, ()),
+                (@None, ())
             );
         }
-        
-        let ChildCapabilities = newType((@Struct (
+
+        let ChildCapabilities = newType((@Struct, (
             false,
             "",
             capabilitiesList[0..capabilitiesList.len],
-            default,
-            false,
+            capabilitiesList[0..0],
+            false
         )));
-        
-        let sparsesList: [capabilitiesList.len]mut builtin::TypeInfo = default;
+
+        let sparsesList: [capabilitiesList.len]mut builtin::FieldInfo = default;
+
         for 0..sparsesList.len, |idx| {
             sparsesList[idx] = (
                 true,
                 capabilitiesList[idx].name,
-                ArrayList(u32),
+                mut ArrayList(u32),
                 false,
-                (@None, ()),
+                (@None, ())
             );
         }
-        
+
         let ChildSparses = newType((@Struct, (
             false,
             "",
             sparsesList[0..sparsesList.len],
-            default,
-            false,
+            sparsesList[0..0],
+            false
         )));
-        
+
+        let SlotStack = Stack(u32);
+        let freeSlotsList: [capabilitiesList.len]mut builtin::FieldInfo = default;
+
+        for 0..freeSlotsList.len, |idx| {
+            freeSlotsList[idx] = (
+                true,
+                capabilitiesList[idx].name,
+                mut SlotStack,
+                false,
+                (@None, ())
+            );
+        }
+
+        let ChildFreeSlots = newType((@Struct, (
+            false,
+            "",
+            freeSlotsList[0..freeSlotsList.len],
+            freeSlotsList[0..0],
+            false
+        )));
+
         return struct {
             let Self = this();
-            
-            sparses     : ChildSparses,
-            capabilities: ChildCapabilities,
-            
-            pub let init = default; // @TODO Continue from here
-            
+
+            sparses      : mut ChildSparses,
+            capabilities : mut ChildCapabilities,
+            freeSlots    : mut ChildFreeSlots,
+
+            pub let init = fn (gpa: Allocator, cap: u32) -> Opt(mut Self) {
+                let sparseResults: mut [sparsesList.len]mut bool = default;
+                let denseResults : mut [capabilitiesList.len]mut bool = default;
+                let stackResults : mut [freeSlotsList.len]mut bool = default;
+
+                let sparseCount: mut u32 = 0;
+                let denseCount : mut u32 = 0;
+                let stackCount : mut u32 = 0;
+
+                let self: mut Self = default;
+                let SparseList = ArrayList(u32);
+                let stackCapacity = if (cap == 0) 32 else cap;
+
+                for #(@inline) 0..sparsesList.len, |idx| {
+                    let res = SparseList::init(gpa, cap);
+                    sparseResults[idx] = res.tag == @Some;
+
+                    if sparseResults[idx] {
+                        field(self.sparses, sparsesList[idx].name) = res.Some;
+                        sparseCount = sparseCount + 1;
+                    }
+                }
+
+                
+                for #(@inline) 0..capabilitiesList.len, |idx| {
+                    let res = field(capabilitiesList[idx].valueType, "init")(gpa, cap);
+                    denseResults[idx] = res.tag == @Some;
+
+                    if denseResults[idx] {
+                        field(self.capabilities, capabilitiesList[idx].name) = res.Some;
+                        denseCount = denseCount + 1;
+                    }
+                }
+
+
+                for #(@inline) 0..freeSlotsList.len, |idx| {
+                    let res = SlotStack::init(gpa, stackCapacity);
+                    stackResults[idx] = res.tag == @Some;
+
+                    if stackResults[idx] {
+                        field(self.freeSlots, freeSlotsList[idx].name) = res.Some;
+                        stackCount = stackCount + 1;
+                    }
+                }
+
+                if sparseCount == sparsesList.len and denseCount == capabilitiesList.len and stackCount == freeSlotsList.len {
+                    return (@Some, self);
+                }
+
+                for #(@inline) 0..sparsesList.len, |idx| {
+                    if sparseResults[idx] {
+                        field(self.sparses, sparsesList[idx].name).&.deinit(gpa);
+                    }
+                }
+
+                for #(@inline) 0..capabilitiesList.len, |idx| {
+                    if denseResults[idx] {
+                        field(self.capabilities, capabilitiesList[idx].name).&.deinit(gpa);
+                    }
+                }
+
+                for #(@inline) 0..freeSlotsList.len, |idx| {
+                    if stackResults[idx] {
+                        field(self.freeSlots, freeSlotsList[idx].name).&.deinit(gpa);
+                    }
+                }
+
+                return (@None, ());
+            };
+
+            pub let deinit = fn (self: *mut Self, gpa: Allocator) -> void {
+                for #(@inline) 0..sparsesList.len, |idx| {
+                    field(self.sparses, sparsesList[idx].name).&.deinit(gpa);
+                }
+
+                for #(@inline) 0..capabilitiesList.len, |idx| {
+                    field(self.capabilities, capabilitiesList[idx].name).&.deinit(gpa);
+                }
+
+                for #(@inline) 0..freeSlotsList.len, |idx| {
+                    field(self.freeSlots, freeSlotsList[idx].name).&.deinit(gpa);
+                }
+            };
+
             pub let addCapability = #(@generic) fn (CapabilityType: type) -> *fn (*mut Self, Allocator, ObjectID, u32, CapabilityType) -> bool {
                 return fn (self: *mut Self, gpa: Allocator, id: ObjectID, gen: u32, capability: CapabilityType) -> bool {
-                    if id == Tree::NullID { return false; }
-                    
-                    if id >= field(self.sparses, typeName(CapabilityType)).items.len {
+                    if id == Tree::NullID {
                         return false;
                     }
-                    
-                    let fail = field(self.capabilities, typeName(CapabilityType)).&.append(gpa, (id, gen, capability)).tag == @Err;
-                    if fail {
-                        field(self.capabilities, typeName(CapabilityType)).&.remove(field(self.capabilities, typeName(CapabilityType)).len);
+
+                    let sparse = field(self.sparses, typeName(CapabilityType));
+
+                    if id >= sparse.items.len {
                         return false;
                     }
-                    
-                    return true,
+
+                    if sparse.items[id] != 0 {
+                        return false;
+                    }
+
+                    let denseIndex: mut u32 = 0;
+
+                    switch field(self.freeSlots, typeName(CapabilityType)).&.pop() {
+                        @Some -> |free| {
+                            denseIndex = free;
+
+                            field(self.capabilities, typeName(CapabilityType)).&.set(
+                                denseIndex,
+                                (id, gen, true, capability)
+                            );
+                        }
+                        @None -> {
+                            denseIndex = field(self.capabilities, typeName(CapabilityType)).len;
+
+                            if field(self.capabilities, typeName(CapabilityType)).&.append(
+                                gpa,
+                                (id, gen, true, capability)
+                            ).tag == @Err {
+                                return false;
+                            }
+                        }
+                    }
+
+                    field(self.sparses, typeName(CapabilityType)).items[id] = denseIndex + 1;
+                    return true;
                 };
             };
-            
-            pub let addOneSparse = fn (self: *mut Self, gpa: Allocator) -> bool {
-                let results: [sparses.len]bool = default;
-                let result: u32 = 0;
-            
-                for #(@inline) 0..sparses.len, |idx| {
-                    results[idx] = field(self.sparses, sparses[idx].name).&.addOne(gpa).tag == @Ok;
-                    result = result + cast(results[idx]);
-                }
-                
-                if result == sparses.len {
-                    return true;
-                }
-                
-                for #(@inline) 0..sparses.len, |idx| {
-                    if !results[idx] {
-                        _ = field(self.sparses, sparses[idx].name).&.remove(field(self.sparses, sparses[idx].name).items.len - 1);
+
+            pub let removeObject = fn (self: *mut Self, gpa: Allocator, id: ObjectID, gen: u32) -> void {
+                for #(@inline) 0..capabilitiesList.len, |idx| {
+                    let capabilityName = capabilitiesList[idx].name;
+                    let sparse = field(self.sparses, capabilityName);
+
+                    if id < sparse.items.len {
+                        let encoded = sparse.items[id];
+
+                        if encoded != 0 {
+                            let denseIndex = encoded - 1;
+                            let denseLen = field(self.capabilities, capabilityName).len;
+
+                            if denseIndex < denseLen {
+                                let entry = field(self.capabilities, capabilityName).&.get(denseIndex);
+
+                                if entry.active and entry.owner == id and entry.generation == gen {
+                                    field(self.capabilities, capabilityName).&.set(
+                                        denseIndex,
+                                        (entry.owner, entry.generation, false, entry.data)
+                                    );
+
+                                    _ = field(self.freeSlots, capabilityName).&.push(gpa, denseIndex);
+                                }
+                            }
+
+                            field(self.sparses, capabilityName).items[id] = 0;
+                        }
                     }
                 }
-                
+            };
+
+            pub let addOneSparse = fn (self: *mut Self, gpa: Allocator) -> bool {
+                let results: mut [sparsesList.len]mut bool = default;
+                let result: mut u32 = 0;
+
+                for #(@inline) 0..sparsesList.len, |idx| {
+                    let res = field(self.sparses, sparsesList[idx].name).&.addOne(gpa);
+                    results[idx] = res.tag == @Ok;
+
+                    if results[idx] {
+                        field(self.sparses, sparsesList[idx].name).items[res.Ok] = 0;
+                        result = result + 1;
+                    }
+                }
+
+                if result == sparsesList.len {
+                    return true;
+                }
+
+                for #(@inline) 0..sparsesList.len, |idx| {
+                    if results[idx] {
+                        let sparse = field(self.sparses, sparsesList[idx].name);
+                        _ = field(self.sparses, sparsesList[idx].name).&.remove(sparse.items.len - 1);
+                    }
+                }
+
                 return false;
+            };
+
+            pub let popOneSparse = fn (self: *mut Self) -> void {
+                for #(@inline) 0..sparsesList.len, |idx| {
+                    let sparse = field(self.sparses, sparsesList[idx].name);
+                    _ = field(self.sparses, sparsesList[idx].name).&.remove(sparse.items.len - 1);
+                }
             };
         };
     };
-    
-    //
-    // Capabilities, starting: 2
-    //
 
     pub let Audio = struct {
         properties: Properties,
-        
+
         pub let Null = Audio(Properties::init(false));
     };
-    
+
     pub let Video = struct {
         properties: Properties,
-        
+
         pub let Null = Video(Properties::init(false));
     };
-    
+
     pub let Disco = struct {
         properties: Properties,
-        
+
         pub let Null = Disco(Properties::init(false));
     };
-    
-    pub let Disco = struct {
-        properties: Properties,
-        
-        pub let Null = Disco(Properties::init(false));
-    };
-    
+
     pub let Debug = struct {
         tree: *Tree,
         idx : ObjectID,
-    
+
         pub let Null = Debug(default, Tree::NullID);
     };
 };
