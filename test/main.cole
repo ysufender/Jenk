@@ -10,7 +10,9 @@ let main = fn (args: [][]u8) -> i32 {
     defer tree.&.deinit();
     
     let obj = tree.&.addObject("Test", default);
-    std::debug::print("%", (Entity::Object))((obj));
+    _ = obj.addCapability(Entity::Capability::Debug)((tree.&, obj.idx));
+    let dbg = obj.getCapability(Entity::Capability::Debug)();
+    dbg.print();
     
     return 0;
 };

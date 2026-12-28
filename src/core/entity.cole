@@ -1,10 +1,3 @@
-/*
-    For Some reason, the stdlib errors out with
-    COMPTIME FOLDER: Comptime evaluation of variable of type '[]builtin::TypeInfo' is not possible.
-    for line 19:9 of multiarraylist.cole. It is either a compiler bug or something here triggers
-    a false alarm in there.
-*/
-
 import builtin;
 
 import std::collections::multiarraylist as marraylist_module;
@@ -12,6 +5,7 @@ import std::collections::arraylist as arraylist_module;
 import std::memory::allocator as allocator_module;
 import std::collections::bitset as bitset_module;
 import std::collections::stack as stack_module;
+import std::debug;
 import std::meta;
 import std;
 
@@ -31,11 +25,11 @@ pub let Object = struct {
     id        : ObjectID,
     generation: u32,
 
-    pub let null = fn (self: *Object) -> bool {
+    pub let isNull = fn (self: *Object) -> bool {
         return self.id == 0;
     };
 
-    pub let name = fn (self: *Object) -> []u8 {
+    pub let getName = fn (self: *Object) -> []u8 {
         if self.tree == default {
             return "";
         }
@@ -65,13 +59,25 @@ pub let Object = struct {
 
         return self.tree.names.items[self.id];
     };
+
+    pub let addCapability = #(@generic) fn (T: type) -> *fn (Object, T) -> bool {
+        return fn (self: Object, trait: T) -> bool {
+            return self.tree.addObjectCapability(T)(self.id, trait);
+        };
+    };
+
+    pub let getCapability = #(@generic) fn (T: type) -> *fn (Object) -> T {
+        return fn (self: Object) -> T {
+            return self.tree.getObjectCapability(T)(self.id);
+        };
+    };
 };
 
 pub let Tree = struct {
-    let Generations = ArrayList(u32);
-    let AliveMap    = DynamicBitSet(u32);
-    let FreeStack   = Stack(ObjectID);
-    let NameList    = ArrayList([]u8);
+    let Generations          = ArrayList(u32);
+    let AliveMap             = DynamicBitSet(u32);
+    let FreeStack            = Stack(ObjectID);
+    let NameList             = ArrayList([]u8);
 
     pub let NullID = 0;
 
@@ -83,6 +89,32 @@ pub let Tree = struct {
     freeIDs     : mut FreeStack,
     names       : mut NameList,
     capabilities: mut Capability::Collection(),
+
+    pub let isValidObject = fn (self: *Tree, id: ObjectID) -> bool {
+        return id != NullID and id < self.nextID;
+    };
+
+    pub let getObjectCapability = #(@generic) fn (T: type) -> *fn (*Tree, ObjectID) -> *mut T {
+        let idx = Capability::Index(T);
+        let fieldName = typeInfo(Capability::Collection()).Struct.fields[idx].name;
+
+        return fn (self: *Tree, id: ObjectID) -> *mut T {
+            if !self.isValidObject(id) { return T::Null.&; }
+
+            let dense = self.capabilities.sparses.items[id];
+            let cap   = field(self.capabilities.capabilities, fieldName).data[id].&;
+            return cap;
+        };
+    };
+
+    // @Beware Given capabilities can not be removed, unless the object is destroyed.
+    pub let addObjectCapability = #(@generic) fn (T: type) -> *fn (*mut Tree, ObjectID, T) -> bool {
+        _ = Capability::Trait(T);
+        return fn (self: *mut Tree, id: ObjectID, trait: T) -> void {
+            if self.isValidObject(id) { return; }
+            return self.capabilities.&.addCapability(T)(self.gpa, id, self.generations.items[id], trait);
+        };
+    };
 
     pub let addObject = fn (self: *mut Tree, name: []u8, context: *mut void) -> mut Object {
         let id: mut ObjectID = 0;
@@ -244,9 +276,25 @@ pub let Tree = struct {
 pub let Capability = struct {
     let Properties = StaticBitSet(u32);
 
+    let Index = fn (T: type) -> u32 {
+        _ = Trait(T);
+
+        let defs = typeInfo(Capability).Struct.definitions;
+
+        for 0..defs.len, |idx| {
+            let def = field(Capability, defs[idx].name);
+
+            if typeOf(def) == type and T == def {
+                return idx;
+            }
+        }
+
+        unreachable();
+    };
+
     pub let Collection = fn () -> type {
         let defs = typeInfo(Capability).Struct.definitions;
-        let capDefs = defs[0..std::meta::definitionIndex(Capability, "Audio") + 1];
+        let capDefs = defs[std::meta::definitionIndex(Capability, "Audio")..defs.len];
 
         let capabilitiesList: [capDefs.len]mut builtin::FieldInfo = default;
 
@@ -517,6 +565,19 @@ pub let Capability = struct {
         };
     };
 
+    pub let Trait = fn (T: type) -> type {
+        let defs = typeInfo(Capability).Struct.definitions;
+        let capDefs = defs[std::meta::definitionIndex(Capability, "Audio")..defs.len];
+
+        for capDefs, |def| {
+            if T == field(Capability, def.name) {
+                return true;
+            }
+        }
+
+        compileError("Given type is not a Capability.");
+    };
+
     pub let Audio = struct {
         properties: Properties,
 
@@ -540,5 +601,9 @@ pub let Capability = struct {
         idx : ObjectID,
 
         pub let Null = Debug(default, Tree::NullID);
+
+        pub let print = fn (self: *Debug) -> void {
+            std::debug::print("%", ([]u8))((self.tree.names.items[self.idx]));
+        };
     };
 };
