@@ -9,9 +9,10 @@ let main = fn (args: [][]u8) -> i32 {
     let tree = Entity::Tree::init(std::c::Allocator, 126);
     defer tree.&.deinit();
     
-    let obj = tree.&.addObject("Test", default);
-    _ = obj.addCapability(Entity::Capability::Debug)((tree.&, obj.idx));
-    let dbg = obj.getCapability(Entity::Capability::Debug)();
+    let obj1 = tree.&.addObject("Test Object", default);
+    let obj2 = tree.&.addObject("Test Object 2", default);
+    _ = obj2.addCapability(Entity::Capability::Debug)((tree.&, obj2.&));
+    let dbg = obj2.getCapability(Entity::Capability::Debug)();
     dbg.print();
     
     return 0;
